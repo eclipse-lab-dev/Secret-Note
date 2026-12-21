@@ -92,6 +92,7 @@ data class SecretNoteUiState(
     val passwordInput: String = "",
     val attachedDrafts: List<AttachedMediaDraft> = emptyList(),
     val isProcessingPhotos: Boolean = false,
+    val photoAttachError: String? = null,
     val imageQualityPreset: ImageQualityPreset = ImageQualityPreset.COMPACT_1080,
     val blurDefault: Boolean = true,
     val expireHours: Int = 24,
@@ -146,6 +147,7 @@ data class SecretNoteUiState(
             passwordInput == other.passwordInput &&
             attachedDrafts == other.attachedDrafts &&
             isProcessingPhotos == other.isProcessingPhotos &&
+            photoAttachError == other.photoAttachError &&
             imageQualityPreset == other.imageQualityPreset &&
             blurDefault == other.blurDefault &&
             expireHours == other.expireHours &&
@@ -180,6 +182,7 @@ data class SecretNoteUiState(
         result = 31 * result + passwordInput.hashCode()
         result = 31 * result + attachedDrafts.hashCode()
         result = 31 * result + isProcessingPhotos.hashCode()
+        result = 31 * result + (photoAttachError?.hashCode() ?: 0)
         result = 31 * result + imageQualityPreset.hashCode()
         result = 31 * result + blurDefault.hashCode()
         result = 31 * result + expireHours
@@ -470,6 +473,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(
                     isProcessingPhotos = true,
+                    photoAttachError = null,
                     showCreateEmptyError = false,
                     relayUploadError = null
                 )
@@ -478,10 +482,16 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
             val processed = toLoad.mapNotNull { uri ->
                 MediaAttachmentHelper.processPickedImage(appCtx, uri)
             }
+            val failedCount = toLoad.size - processed.size
             _uiState.update { current ->
                 current.copy(
                     attachedDrafts = (current.attachedDrafts + processed).take(MediaAttachmentHelper.MAX_ATTACHMENTS),
-                    isProcessingPhotos = false
+                    isProcessingPhotos = false,
+                    photoAttachError = if (failedCount > 0) {
+                        "Could not read $failedCount photo${if (failedCount > 1) "s" else ""}. Try another image."
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -491,6 +501,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { current ->
             current.copy(
                 attachedDrafts = current.attachedDrafts.filterNot { it.id == draftId },
+                photoAttachError = null,
                 relayUploadError = null
             )
         }
@@ -515,6 +526,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 passwordInput = "",
                 attachedDrafts = emptyList(),
                 isProcessingPhotos = false,
+                photoAttachError = null,
                 showCreateEmptyError = false,
                 isGeneratingDrop = false,
                 relayUploadError = null,
@@ -566,7 +578,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 )
 
                 // Self-contained .gdrop envelope (password or direct-open mode)
-                val gdropBytes = withContext(Dispatchers.Default) {
+                val gdropBytes = withContext(Dispatchers.IO) {
                     SecretNoteCodec.encryptV2Bundle(bundle, password = current.passwordInput, fragmentKey = null)
                 }
 
@@ -591,7 +603,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                     } else {
                         null
                     }
-                    val relayEnvelope = withContext(Dispatchers.Default) {
+                    val relayEnvelope = withContext(Dispatchers.IO) {
                         SecretNoteCodec.encryptV2Bundle(
                             bundle = bundle,
                             password = current.passwordInput,
@@ -622,7 +634,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                                 it.copy(
                                     isGeneratingDrop = false,
                                     relayUploadError = err.message
-                                        ?: "Relay upload failed. You can share the offline .gdrop file instead.",
+                                        ?: "Upload failed. Use 'Share as Offline .gdrop File Instead'.",
                                     generatedGdropBytes = gdropBytes,
                                     generatedMediaCount = mediaItems.size,
                                     generatedHasPassword = current.passwordInput.isNotEmpty()
@@ -680,7 +692,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                     blurDefault = current.blurDefault,
                     media = mediaItems
                 )
-                val gdropBytes = withContext(Dispatchers.Default) {
+                val gdropBytes = withContext(Dispatchers.IO) {
                     SecretNoteCodec.encryptV2Bundle(bundle, password = current.passwordInput, fragmentKey = null)
                 }
                 _uiState.update {
@@ -877,7 +889,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                     openState = OpenMessageState.LoadingRelay
                 )
             }
-            val result = withContext(Dispatchers.Default) {
+            val result = withContext(Dispatchers.IO) {
                 SecretNoteCodec.decryptV2Envelope(envelopeBytes, passwordOrKey = fragmentKey)
             }
             applyV2DecryptResult(result, envelopeBytes, fragmentKey)
@@ -925,7 +937,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
 
         val v2Bytes = locked.v2EnvelopeBytes ?: return
         viewModelScope.launch {
-            val result = withContext(Dispatchers.Default) {
+            val result = withContext(Dispatchers.IO) {
                 SecretNoteCodec.decryptV2Envelope(v2Bytes, passwordOrKey = locked.passwordInput)
             }
             applyV2DecryptResult(result, v2Bytes, locked.fragmentKey)
@@ -1010,6 +1022,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 passwordInput = "",
                 attachedDrafts = emptyList(),
                 isProcessingPhotos = false,
+                photoAttachError = null,
                 showCreateEmptyError = false,
                 isGeneratingDrop = false,
                 relayUploadError = null,

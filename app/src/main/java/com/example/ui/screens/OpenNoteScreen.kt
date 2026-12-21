@@ -138,7 +138,7 @@ fun OpenNoteScreen(
     }
 
     val createDocumentSafLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("image/webp")
+        contract = ActivityResultContracts.CreateDocument("image/jpeg")
     ) { destUri ->
         val media = pendingSafSaveMedia
         pendingSafSaveMedia = null

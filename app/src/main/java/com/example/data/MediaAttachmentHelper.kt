@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
@@ -33,27 +34,47 @@ enum class ImageQualityPreset(
     COMPACT_1080(
         id = "compact",
         maxDimension = 1080,
-        mimeType = "image/webp",
-        quality = 80,
-        extension = "webp",
-        label = "Compact 1080px WebP"
+        mimeType = "image/jpeg",
+        quality = 78,
+        extension = "jpg",
+        label = "Compact 1080px JPEG"
     ),
-    HIGH_1600(
+    HIGH_1440(
         id = "high",
-        maxDimension = 1600,
-        mimeType = "image/webp",
-        quality = 88,
-        extension = "webp",
-        label = "High 1600px"
+        maxDimension = 1440,
+        mimeType = "image/jpeg",
+        quality = 86,
+        extension = "jpg",
+        label = "High 1440px JPEG"
     )
 }
 
+/**
+ * Stores already EXIF-stripped JPEG bytes (max 1440px) + a lightweight thumbnail ImageBitmap
+ * so full-size bitmaps are recycled immediately (preventing OOM on API 26-36+ and never risking
+ * recycled-bitmap crashes in Compose previews).
+ */
 data class AttachedMediaDraft(
     val id: String = UUID.randomUUID().toString(),
     val displayName: String,
-    val cleanBitmap: Bitmap,
+    val cleanHighJpegBytes: ByteArray,
     val previewBitmap: ImageBitmap
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AttachedMediaDraft) return false
+        return id == other.id &&
+            displayName == other.displayName &&
+            cleanHighJpegBytes.contentEquals(other.cleanHighJpegBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + displayName.hashCode()
+        result = 31 * result + cleanHighJpegBytes.contentHashCode()
+        return result
+    }
+}
 
 data class DecodedMediaItem(
     val name: String,
@@ -61,69 +82,142 @@ data class DecodedMediaItem(
     val rawBytes: ByteArray,
     val imageBitmap: ImageBitmap,
     val blurredBitmap: ImageBitmap
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DecodedMediaItem) return false
+        return name == other.name &&
+            mime == other.mime &&
+            rawBytes.contentEquals(other.rawBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = name.hashCode()
+        result = 31 * result + mime.hashCode()
+        result = 31 * result + rawBytes.contentHashCode()
+        return result
+    }
+}
 
 object MediaAttachmentHelper {
 
+    private const val TAG = "GhostDropMedia"
     const val MAX_ATTACHMENTS = 4
     private const val MAX_INPUT_BYTES = 25 * 1024 * 1024
+    private const val THUMBNAIL_MAX_DIM = 280
+    private const val HIGH_MAX_DIM = 1440
+    private const val HIGH_JPEG_QUALITY = 86
 
     /**
-     * Decodes a picked photo into an in-memory Bitmap scaled to <= 1600px with EXIF orientation
-     * applied and ALL EXIF/GPS/camera metadata completely stripped.
+     * Safely decodes a picked image (JPG/PNG/WEBP/HEIC) on Dispatchers.IO, scales to max 1440px,
+     * strips all EXIF/GPS metadata by re-encoding to clean JPEG, creates a lightweight thumbnail
+     * for Compose preview, and immediately recycles full-resolution bitmaps.
      */
     suspend fun processPickedImage(context: Context, uri: Uri): AttachedMediaDraft? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val bitmap = decodeAndStripMetadata(context, uri, maxDim = 1600) ?: return@runCatching null
-                val name = "img_${System.currentTimeMillis() % 10000}"
+            var fullBitmap: Bitmap? = null
+            try {
+                fullBitmap = decodeAndStripMetadata(context, uri, maxDim = HIGH_MAX_DIM)
+                    ?: return@withContext null
+
+                val highJpegBytes = compressToJpeg(fullBitmap, quality = HIGH_JPEG_QUALITY)
+                    ?: return@withContext null
+
+                val thumbBitmap = scaleBitmapIfNeeded(fullBitmap, THUMBNAIL_MAX_DIM)
+                val safePreviewBitmap = if (thumbBitmap === fullBitmap) {
+                    // Copy so fullBitmap can always be recycled cleanly
+                    thumbBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: thumbBitmap
+                } else {
+                    thumbBitmap
+                }
+
+                val name = "img_${System.currentTimeMillis() % 10000}.jpg"
                 AttachedMediaDraft(
                     displayName = name,
-                    cleanBitmap = bitmap,
-                    previewBitmap = bitmap.asImageBitmap()
+                    cleanHighJpegBytes = highJpegBytes,
+                    previewBitmap = safePreviewBitmap.asImageBitmap()
                 )
-            }.getOrNull()
+            } catch (oom: OutOfMemoryError) {
+                Log.e(TAG, "OOM while processing picked image", oom)
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to process picked image", e)
+                null
+            } finally {
+                if (fullBitmap != null && !fullBitmap.isRecycled) {
+                    fullBitmap.recycle()
+                }
+            }
         }
 
+    /**
+     * Encodes drafts into EXIF-free JPEG [VaultMediaItem]s strictly on Dispatchers.IO.
+     * Reuses the pre-stripped 1440px JPEG bytes directly for HIGH_1440, or downscales cleanly
+     * to 1080px q=78 for COMPACT_1080 while recycling every temporary bitmap.
+     */
     suspend fun encodeDraftsToMediaItems(
         drafts: List<AttachedMediaDraft>,
         preset: ImageQualityPreset
-    ): List<VaultMediaItem> = withContext(Dispatchers.Default) {
-        drafts.mapIndexed { index, draft ->
-            val scaled = scaleBitmapIfNeeded(draft.cleanBitmap, preset.maxDimension)
-            val baos = ByteArrayOutputStream()
-            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
-                @Suppress("DEPRECATION")
-                Bitmap.CompressFormat.WEBP
+    ): List<VaultMediaItem> = withContext(Dispatchers.IO) {
+        drafts.mapIndexedNotNull { index, draft ->
+            try {
+                val finalBytes = when (preset) {
+                    ImageQualityPreset.HIGH_1440 -> draft.cleanHighJpegBytes
+                    ImageQualityPreset.COMPACT_1080 -> downscaleJpegBytes(
+                        sourceJpeg = draft.cleanHighJpegBytes,
+                        maxDimension = preset.maxDimension,
+                        quality = preset.quality
+                    ) ?: draft.cleanHighJpegBytes
+                }
+                VaultMediaItem(
+                    mime = preset.mimeType,
+                    name = "img_${index + 1}.${preset.extension}",
+                    dataBase64 = SecretNoteCodec.standardBase64Encode(finalBytes)
+                )
+            } catch (oom: OutOfMemoryError) {
+                Log.e(TAG, "OOM while encoding media item $index", oom)
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to encode media item $index", e)
+                null
             }
-            scaled.compress(format, preset.quality, baos)
-            if (scaled !== draft.cleanBitmap) {
-                scaled.recycle()
-            }
-            val encodedBytes = baos.toByteArray()
-            VaultMediaItem(
-                mime = preset.mimeType,
-                name = "img_${index + 1}.${preset.extension}",
-                dataBase64 = SecretNoteCodec.standardBase64Encode(encodedBytes)
-            )
         }
     }
 
     suspend fun decodeMediaItemsInMemory(items: List<VaultMediaItem>): List<DecodedMediaItem> =
-        withContext(Dispatchers.Default) {
+        withContext(Dispatchers.IO) {
             items.mapNotNull { item ->
-                val raw = item.decodeBytes() ?: return@mapNotNull null
-                val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@mapNotNull null
-                val blurred = createPrivacyBlurBitmap(bmp)
-                DecodedMediaItem(
-                    name = item.name,
-                    mime = item.mime,
-                    rawBytes = raw,
-                    imageBitmap = bmp.asImageBitmap(),
-                    blurredBitmap = blurred.asImageBitmap()
-                )
+                try {
+                    val raw = item.decodeBytes() ?: return@mapNotNull null
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(raw, 0, raw.size, boundsOpts)
+                    val sampleSize = computeInSampleSize(
+                        width = boundsOpts.outWidth,
+                        height = boundsOpts.outHeight,
+                        maxDim = HIGH_MAX_DIM
+                    )
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+                        ?: return@mapNotNull null
+                    val blurred = createPrivacyBlurBitmap(bmp)
+                    val safeMime = item.mime.ifBlank { "image/jpeg" }
+                    DecodedMediaItem(
+                        name = item.name,
+                        mime = safeMime,
+                        rawBytes = raw,
+                        imageBitmap = bmp.asImageBitmap(),
+                        blurredBitmap = blurred.asImageBitmap()
+                    )
+                } catch (oom: OutOfMemoryError) {
+                    Log.e(TAG, "OOM decoding received media ${item.name}", oom)
+                    null
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed decoding received media ${item.name}", e)
+                    null
+                }
             }
         }
 
@@ -140,7 +234,9 @@ object MediaAttachmentHelper {
         val upscaledW = (source.width / 4).coerceIn(64, 240)
         val upscaledH = (source.height / 4).coerceIn(64, 240)
         val blurred = Bitmap.createScaledBitmap(downscaled, upscaledW, upscaledH, true)
-        if (downscaled !== source) downscaled.recycle()
+        if (downscaled !== source && !downscaled.isRecycled) {
+            downscaled.recycle()
+        }
         return blurred
     }
 
@@ -203,7 +299,7 @@ object MediaAttachmentHelper {
         runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, media.name)
-                put(MediaStore.Images.Media.MIME_TYPE, media.mime)
+                put(MediaStore.Images.Media.MIME_TYPE, media.mime.ifBlank { "image/jpeg" })
                 put(
                     MediaStore.Images.Media.RELATIVE_PATH,
                     "${Environment.DIRECTORY_PICTURES}/GhostDrop"
@@ -227,56 +323,121 @@ object MediaAttachmentHelper {
 
     private fun decodeAndStripMetadata(context: Context, uri: Uri, maxDim: Int): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val w = info.size.width
-                val h = info.size.height
-                if (w > maxDim || h > maxDim) {
-                    val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
-                    decoder.setTargetSize(
-                        (w * ratio).toInt().coerceAtLeast(1),
-                        (h * ratio).toInt().coerceAtLeast(1)
-                    )
+            return runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > maxDim || h > maxDim) {
+                        val ratio = minOf(maxDim.toFloat() / w.coerceAtLeast(1), maxDim.toFloat() / h.coerceAtLeast(1))
+                        decoder.setTargetSize(
+                            (w * ratio).toInt().coerceAtLeast(1),
+                            (h * ratio).toInt().coerceAtLeast(1)
+                        )
+                    }
                 }
+            }.getOrElse {
+                Log.w(TAG, "ImageDecoder failed, falling back to 2-pass BitmapFactory", it)
+                decodeViaTwoPassBitmapFactory(context, uri, maxDim)
             }
         }
+        return decodeViaTwoPassBitmapFactory(context, uri, maxDim)
+    }
 
-        // API 26-27 fallback: decode bounds, downsample, read Exif orientation, rotate, strip EXIF
+    private fun decodeViaTwoPassBitmapFactory(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+        // Pass 1: Read bounds only
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, boundsOpts)
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
         }
-        var sampleSize = 1
-        while (boundsOpts.outWidth / sampleSize > maxDim * 2 ||
-            boundsOpts.outHeight / sampleSize > maxDim * 2
-        ) {
-            sampleSize *= 2
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            return null
         }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val rawBmp = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
+
+        // Pass 2: Re-open InputStream and decode with power-of-2 inSampleSize
+        val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val rawBmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
-        val orientation = context.contentResolver.openInputStream(uri)?.use { input ->
-            ExifInterface(input).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
-        val rotated = rotateBitmap(rawBmp, orientation)
-        if (rotated !== rawBmp) rawBmp.recycle()
-        val scaled = scaleBitmapIfNeeded(rotated, maxDim)
-        if (scaled !== rotated) rotated.recycle()
-        return scaled
+        var rotated: Bitmap? = null
+        return try {
+            rotated = rotateBitmap(rawBmp, orientation)
+            if (rotated !== rawBmp && !rawBmp.isRecycled) {
+                rawBmp.recycle()
+            }
+            val scaled = scaleBitmapIfNeeded(rotated, maxDim)
+            if (scaled !== rotated && !rotated.isRecycled) {
+                rotated.recycle()
+            }
+            scaled
+        } catch (e: Exception) {
+            if (rotated != null && rotated !== rawBmp && !rotated.isRecycled) rotated.recycle()
+            if (!rawBmp.isRecycled) rawBmp.recycle()
+            throw e
+        }
+    }
+
+    private fun downscaleJpegBytes(sourceJpeg: ByteArray, maxDimension: Int, quality: Int): ByteArray? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(sourceJpeg, 0, sourceJpeg.size, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDimension)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        var decoded: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            decoded = BitmapFactory.decodeByteArray(sourceJpeg, 0, sourceJpeg.size, decodeOpts)
+                ?: return null
+            scaled = scaleBitmapIfNeeded(decoded, maxDimension)
+            compressToJpeg(scaled, quality)
+        } finally {
+            if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (decoded != null && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+    }
+
+    private fun compressToJpeg(bitmap: Bitmap, quality: Int): ByteArray? {
+        val baos = ByteArrayOutputStream()
+        val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        return if (ok) baos.toByteArray() else null
+    }
+
+    private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var sampleSize = 1
+        if (width <= 0 || height <= 0) return sampleSize
+        while (width / (sampleSize * 2) >= maxDim || height / (sampleSize * 2) >= maxDim) {
+            sampleSize *= 2
+        }
+        return sampleSize
     }
 
     private fun scaleBitmapIfNeeded(bitmap: Bitmap, maxDimension: Int): Bitmap {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= maxDimension && h <= maxDimension) return bitmap
-        val ratio = minOf(maxDimension.toFloat() / w, maxDimension.toFloat() / h)
+        val ratio = minOf(maxDimension.toFloat() / w.coerceAtLeast(1), maxDimension.toFloat() / h.coerceAtLeast(1))
         val newW = (w * ratio).toInt().coerceAtLeast(1)
         val newH = (h * ratio).toInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(bitmap, newW, newH, true)

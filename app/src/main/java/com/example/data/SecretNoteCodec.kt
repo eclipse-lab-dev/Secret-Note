@@ -320,7 +320,12 @@ object SecretNoteCodec {
                 params[key] = value
             }
         }
-        val blobId = params["b"]?.takeIf { Regex("^[A-Za-z0-9_-]{3,64}$").matches(it) } ?: return null
+        val blobId = params["b"]?.takeIf { candidateId ->
+            !candidateId.contains("..") && (
+                Regex("^[A-Za-z0-9_-]{3,64}$").matches(candidateId) ||
+                    Regex("^[A-Za-z0-9_-]{3,32}/[A-Za-z0-9._-]{1,64}$").matches(candidateId)
+                )
+        } ?: return null
         val relayCode = params["r"]?.ifBlank { "bb" } ?: "bb"
         val fragKey = params["k"]?.takeIf { it.isNotBlank() }
         return RelayLinkInfo(blobId = blobId, relayCode = relayCode, fragmentKey = fragKey)

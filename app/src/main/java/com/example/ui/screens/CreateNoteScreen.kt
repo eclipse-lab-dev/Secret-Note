@@ -392,6 +392,15 @@ fun CreateNoteScreen(
                     }
                 }
 
+                AnimatedVisibility(visible = uiState.photoAttachError != null) {
+                    Text(
+                        text = uiState.photoAttachError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extended.roseLight,
+                        modifier = Modifier.testTag("photo_attach_error_text")
+                    )
+                }
+
                 // Image Quality Preset Selector (shown when photos attached)
                 AnimatedVisibility(visible = uiState.attachedDrafts.isNotEmpty()) {
                     Row(
@@ -680,7 +689,7 @@ fun CreateNoteScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.btn_share_gdrop_file),
+                            text = stringResource(R.string.btn_share_gdrop_instead),
                             style = MaterialTheme.typography.labelLarge,
                             color = extended.amberLight
                         )

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#09090B" />
-  <title>GhostDrop v2.0 — Zero-Knowledge Encrypted Drops</title>
+  <title>GhostDrop v2.1 — Zero-Knowledge Encrypted Drops</title>
   <style>
     :root {
       --bg: #09090B;
@@ -486,7 +486,7 @@
           </svg>
         </div>
         <div>
-          <h1>GhostDrop <span class="ver-badge">v2.0</span></h1>
+          <h1>GhostDrop <span class="ver-badge">v2.1</span></h1>
           <p class="tagline">Zero-Knowledge AES-256-GCM Drops</p>
         </div>
       </div>
@@ -518,8 +518,8 @@
         <div id="quality-row" class="option-row hidden">
           <span style="color:var(--muted);">Compression</span>
           <div class="chip-group">
-            <button type="button" class="chip active" data-quality="1080" onclick="setQuality(1080, this)">Compact 1080px</button>
-            <button type="button" class="chip" data-quality="1600" onclick="setQuality(1600, this)">High 1600px</button>
+            <button type="button" class="chip active" data-quality="1080" onclick="setQuality(1080, this)">Compact 1080px JPEG</button>
+            <button type="button" class="chip" data-quality="1440" onclick="setQuality(1440, this)">High 1440px JPEG</button>
           </div>
         </div>
 
@@ -674,7 +674,7 @@
 
       <footer class="footer">
         <span>Built by <strong>Rahul Debnath</strong> • @eclipse-lab-dev</span>
-        <span class="mono">Version 2.0</span>
+        <span class="mono">Version 2.1</span>
       </footer>
     </div>
   </main>
@@ -683,7 +683,7 @@
   <div id="lightbox" class="lightbox hidden" onclick="if (event.target === this) closeLightbox();">
     <img id="lightbox-img" src="" alt="Preview" />
     <div class="row">
-      <a id="lightbox-download" class="btn btn-emerald btn-compact" download="photo.webp">Save Photo</a>
+      <a id="lightbox-download" class="btn btn-emerald btn-compact" download="photo.jpg">Save Photo</a>
       <button type="button" class="btn btn-outline btn-compact" onclick="closeLightbox()">Close</button>
     </div>
   </div>
@@ -947,14 +947,10 @@
             canvas.height = Math.max(1, Math.round(img.height * scale));
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            let dataUrl = canvas.toDataURL('image/webp', 0.82);
-            let mime = 'image/webp';
-            let ext = 'webp';
-            if (!dataUrl.startsWith('data:image/webp')) {
-              dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-              mime = 'image/jpeg';
-              ext = 'jpg';
-            }
+            const q = selectedQualityPx <= 1080 ? 0.78 : 0.86;
+            const dataUrl = canvas.toDataURL('image/jpeg', q);
+            const mime = 'image/jpeg';
+            const ext = 'jpg';
             const b64 = dataUrl.split(',')[1];
             resolve({ mime, ext, dataUrl, data: b64, previewUrl: dataUrl, name: 'img.' + ext });
           };
@@ -977,30 +973,104 @@
       renderCreateThumbs();
     });
 
-    // --- Relay Upload / Fetch ---
+    // --- 3-Tier CORS Relay Upload / Fetch (bb -> pd -> tf) ---
+    function extractTmpFilesPath(rawUrl) {
+      if (!rawUrl || typeof rawUrl !== 'string') return null;
+      const cleaned = rawUrl.trim()
+        .replace(/^https?:\/\/tmpfiles\.org\/dl\//i, '')
+        .replace(/^https?:\/\/tmpfiles\.org\//i, '')
+        .replace(/^\/+/, '')
+        .split('?')[0]
+        .split('#')[0];
+      if (cleaned.includes('..')) return null;
+      return /^[A-Za-z0-9_-]{3,32}\/[A-Za-z0-9._-]{1,64}$/.test(cleaned) ? cleaned : null;
+    }
+
     async function uploadToRelay(envelopeBytes) {
-      const resp = await fetch('https://bytebin.lucko.me/post', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: envelopeBytes
-      });
-      if (!resp.ok) throw new Error('Relay HTTP ' + resp.status);
-      const data = await resp.json();
-      if (!data || !data.key) throw new Error('Missing relay key');
-      return { blobId: data.key, relayCode: 'bb' };
+      const errs = [];
+      // 1. Primary (r=bb): bytebin.lucko.me
+      try {
+        const resp = await fetch('https://bytebin.lucko.me/post', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'Accept': 'application/json' },
+          body: envelopeBytes
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data || !data.key) throw new Error('Missing key');
+        return { blobId: data.key, relayCode: 'bb' };
+      } catch (e) {
+        errs.push('bb: ' + (e.message || 'failed'));
+      }
+
+      // 2. Secondary (r=pd): api.pastes.dev
+      try {
+        const b64 = bytesToBase64Url(envelopeBytes);
+        const resp = await fetch('https://api.pastes.dev/post', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Accept': 'application/json' },
+          body: b64
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data || !data.key) throw new Error('Missing key');
+        return { blobId: data.key, relayCode: 'pd' };
+      } catch (e) {
+        errs.push('pd: ' + (e.message || 'failed'));
+      }
+
+      // 3. Tertiary (r=tf): tmpfiles.org multipart
+      try {
+        const fd = new FormData();
+        fd.append('file', new Blob([envelopeBytes], { type: 'application/octet-stream' }), 'drop.bin');
+        const resp = await fetch('https://tmpfiles.org/api/v1/upload', {
+          method: 'POST',
+          headers: { 'Accept': 'application/json' },
+          body: fd
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        const path = extractTmpFilesPath(data && data.data && data.data.url);
+        if (!path) throw new Error('Invalid URL');
+        return { blobId: path, relayCode: 'tf' };
+      } catch (e) {
+        errs.push('tf: ' + (e.message || 'failed'));
+      }
+
+      throw new Error('All relays failed (' + errs.join(' • ') + ')');
+    }
+
+    function resolveRelayDownloadUrl(blobId, relayCode) {
+      const safeId = (blobId || '').trim();
+      if (!safeId || safeId.includes('..')) return null;
+      const rc = (relayCode || 'bb').toLowerCase();
+      if (rc === 'bb' || rc === 'bytebin') {
+        return /^[A-Za-z0-9_-]{3,64}$/.test(safeId) ? 'https://bytebin.lucko.me/' + safeId : null;
+      }
+      if (rc === 'pd' || rc === 'pastesdev' || rc === 'api.pastes.dev') {
+        return /^[A-Za-z0-9_-]{3,64}$/.test(safeId) ? 'https://api.pastes.dev/' + safeId : null;
+      }
+      if (rc === 'tf' || rc === 'tmpfiles' || rc === 'tmpfiles.org') {
+        return /^[A-Za-z0-9_-]{3,32}\/[A-Za-z0-9._-]{1,64}$/.test(safeId) ? 'https://tmpfiles.org/dl/' + safeId : null;
+      }
+      if (rc === 'prs' || rc === 'pasters' || rc === 'paste.rs') {
+        return /^[A-Za-z0-9_-]{3,64}$/.test(safeId) ? 'https://paste.rs/' + safeId : null;
+      }
+      return null;
     }
 
     async function fetchRelayBlob(blobId, relayCode) {
-      const url = (relayCode === 'prs' || relayCode === 'pasters')
-        ? 'https://paste.rs/' + blobId
-        : 'https://bytebin.lucko.me/' + blobId;
+      const url = resolveRelayDownloadUrl(blobId, relayCode);
+      if (!url) throw new Error('Unsupported relay URL');
       const resp = await fetch(url);
       if (!resp.ok) throw new Error('Relay returned HTTP ' + resp.status);
       const bytes = new Uint8Array(await resp.arrayBuffer());
       if (isV2Envelope(bytes)) return bytes;
       const text = new TextDecoder().decode(bytes).trim();
       const b64 = text.startsWith('GD2B64:') ? text.slice(7).trim() : text;
-      return base64ToBytes(b64);
+      const decoded = base64ToBytes(b64);
+      if (!isV2Envelope(decoded)) throw new Error('Invalid encrypted blob format');
+      return decoded;
     }
 
     async function generateDrop() {
@@ -1175,7 +1245,7 @@
 
         mediaList.forEach((m, idx) => {
           const bytes = base64ToBytes(m.data);
-          const blob = new Blob([bytes], { type: m.mime || 'image/webp' });
+          const blob = new Blob([bytes], { type: m.mime || 'image/jpeg' });
           const objUrl = URL.createObjectURL(blob);
           activeObjectUrls.push(objUrl);
 
@@ -1214,7 +1284,7 @@
           };
           stage.onclick = () => {
             if (photosRevealed) {
-              openLightbox(objUrl, m.name || 'photo.webp');
+              openLightbox(objUrl, m.name || 'photo.jpg');
             }
           };
 
@@ -1225,10 +1295,10 @@
           bar.className = 'media-bar';
           const nameSpan = document.createElement('span');
           nameSpan.className = 'mono';
-          nameSpan.textContent = m.name || ('img_' + (idx + 1) + '.webp');
+          nameSpan.textContent = m.name || ('img_' + (idx + 1) + '.jpg');
           const dlLink = document.createElement('a');
           dlLink.href = objUrl;
-          dlLink.download = m.name || 'photo.webp';
+          dlLink.download = m.name || 'photo.jpg';
           dlLink.textContent = 'Save Photo';
           bar.appendChild(nameSpan);
           bar.appendChild(dlLink);

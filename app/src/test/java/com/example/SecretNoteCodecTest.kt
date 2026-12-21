@@ -154,13 +154,28 @@ class SecretNoteCodecTest {
     }
 
     @Test
-    fun v2RelayLinkInspectionParsesCleanly() {
-        val text = "Tomar jonno ekta GhostDrop pathiyechi 👇\nhttps://eclipse-lab-dev.github.io/Secret-Note/#b=AbCd123&r=bb&k=SecretKeyToken_123."
-        val parsed = SecretNoteCodec.inspectInput(text)
-        assertTrue(parsed is ParsedVaultInput.RelayBlob)
-        val relay = (parsed as ParsedVaultInput.RelayBlob).info
-        assertEquals("AbCd123", relay.blobId)
-        assertEquals("bb", relay.relayCode)
-        assertEquals("SecretKeyToken_123", relay.fragmentKey)
+    fun v2RelayLinkInspectionParsesAllRelaysAndRejectsTraversal() {
+        val bbText = "Tomar jonno ekta GhostDrop pathiyechi 👇\nhttps://eclipse-lab-dev.github.io/Secret-Note/#b=AbCd123&r=bb&k=SecretKeyToken_123."
+        val parsedBb = SecretNoteCodec.inspectInput(bbText) as ParsedVaultInput.RelayBlob
+        assertEquals("AbCd123", parsedBb.info.blobId)
+        assertEquals("bb", parsedBb.info.relayCode)
+        assertEquals("SecretKeyToken_123", parsedBb.info.fragmentKey)
+
+        val pdText = "https://eclipse-lab-dev.github.io/Secret-Note/#b=XyZ9876&r=pd&k=KeyPd_456"
+        val parsedPd = SecretNoteCodec.inspectInput(pdText) as ParsedVaultInput.RelayBlob
+        assertEquals("XyZ9876", parsedPd.info.blobId)
+        assertEquals("pd", parsedPd.info.relayCode)
+        assertEquals("https://api.pastes.dev/XyZ9876", com.example.data.EncryptedRelayClient.resolveRelayGetUrl(parsedPd.info))
+
+        val tfPath = com.example.data.EncryptedRelayClient.extractTmpFilesPath("https://tmpfiles.org/1234567/drop.bin")
+        assertEquals("1234567/drop.bin", tfPath)
+        val tfLink = "https://eclipse-lab-dev.github.io/Secret-Note/#b=1234567/drop.bin&r=tf&k=KeyTf_789"
+        val parsedTf = SecretNoteCodec.inspectInput(tfLink) as ParsedVaultInput.RelayBlob
+        assertEquals("1234567/drop.bin", parsedTf.info.blobId)
+        assertEquals("tf", parsedTf.info.relayCode)
+        assertEquals("https://tmpfiles.org/dl/1234567/drop.bin", com.example.data.EncryptedRelayClient.resolveRelayGetUrl(parsedTf.info))
+
+        val traversal = SecretNoteCodec.inspectInput("https://eclipse-lab-dev.github.io/Secret-Note/#b=../etc/passwd&r=tf")
+        assertTrue(traversal is ParsedVaultInput.Invalid)
     }
 }

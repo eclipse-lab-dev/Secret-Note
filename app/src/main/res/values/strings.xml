@@ -28,14 +28,15 @@
     <string name="btn_generate_link">Generate Encrypted Drop</string>
     <string name="btn_generating_drop">Encrypting &amp; Uploading…</string>
     <string name="btn_share_gdrop_file">Share as .gdrop File (Offline)</string>
+    <string name="btn_share_gdrop_instead">Share as Offline .gdrop File Instead</string>
     <string name="error_empty_message_banglish">Age ekta message lekho ba photo attach koro!</string>
     <string name="error_empty_message_english">Please write a message or attach at least one photo!</string>
 
     <!-- Media Attachments & Privacy Options -->
     <string name="attach_photos_title">Attach Photos (EXIF Stripped)</string>
     <string name="btn_attach_photos">Attach Photos</string>
-    <string name="quality_compact">Compact 1080px WebP</string>
-    <string name="quality_high">High 1600px</string>
+    <string name="quality_compact">Compact 1080px JPEG</string>
+    <string name="quality_high">High 1440px JPEG</string>
     <string name="toggle_blur_reveal">Blur-to-Reveal (Privacy Shield)</string>
     <string name="toggle_blur_reveal_sub">Photos stay blurred until tapped/held</string>
     <string name="label_auto_expire">Auto-Expire</string>
