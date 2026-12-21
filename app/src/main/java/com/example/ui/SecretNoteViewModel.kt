@@ -9,6 +9,7 @@ import com.example.data.AppUpdateChecker
 import com.example.data.AttachedMediaDraft
 import com.example.data.DecodedMediaItem
 import com.example.data.DecryptV2Result
+import com.example.data.EncodedDraftMeta
 import com.example.data.EncryptedRelayClient
 import com.example.data.ImageQualityPreset
 import com.example.data.LinkSettings
@@ -26,6 +27,7 @@ import com.example.eclipse.EclipseAppConfig
 import com.example.eclipse.EclipseRemoteManager
 import com.example.ui.theme.AppThemeId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +93,8 @@ data class SecretNoteUiState(
     val messageInput: String = "",
     val passwordInput: String = "",
     val attachedDrafts: List<AttachedMediaDraft> = emptyList(),
+    val draftMetas: Map<String, EncodedDraftMeta> = emptyMap(),
+    val isEstimatingSizes: Boolean = false,
     val isProcessingPhotos: Boolean = false,
     val photoAttachError: String? = null,
     val imageQualityPreset: ImageQualityPreset = ImageQualityPreset.COMPACT_1080,
@@ -104,6 +108,8 @@ data class SecretNoteUiState(
     val generatedHasPassword: Boolean = false,
     val generatedMediaCount: Int = 0,
     val generatedGdropBytes: ByteArray? = null,
+    val perDropShareMessage: String = "",
+    val perDropSavedAsDefault: Boolean = false,
     // Open tab state
     val linkInput: String = "",
     val openState: OpenMessageState = OpenMessageState.Idle,
@@ -115,6 +121,8 @@ data class SecretNoteUiState(
     val draftGithubRepo: String = "Secret-Note",
     val draftCustomUrl: String = LinkSettings.DEFAULT_WEB_BASE_URL,
     val settingsSavedBanner: Boolean = false,
+    val draftShareTemplate: String = LinkSettings.DEFAULT_SHARE_MESSAGE_TEMPLATE,
+    val shareTemplateSavedBanner: Boolean = false,
     // Eclipse Core Remote Control
     val eclipseConfig: EclipseAppConfig = EclipseAppConfig(),
     val isRefreshingRemote: Boolean = false,
@@ -126,6 +134,16 @@ data class SecretNoteUiState(
     val activeBaseUrl: String
         get() = settings.resolveBaseUrl(eclipseConfig.remoteDefaultWebReaderUrl())
 
+    val estimatedEncryptedBundleBytes: Long
+        get() = MediaAttachmentHelper.estimateEncryptedBundleBytes(
+            metas = draftMetas.values,
+            textLength = messageInput.trim().length
+        )
+
+    val isPayloadNearRelayLimit: Boolean
+        get() = attachedDrafts.isNotEmpty() &&
+            estimatedEncryptedBundleBytes >= MediaAttachmentHelper.RELAY_WARNING_THRESHOLD_BYTES
+
     val previewDraftBaseUrl: String
         get() = LinkSettings(
             mode = draftMode,
@@ -135,7 +153,8 @@ data class SecretNoteUiState(
             customBaseUrl = LinkSettings.DEFAULT_WEB_BASE_URL,
             useBanglish = settings.useBanglish,
             themeId = settings.themeId,
-            screenPrivacyEnabled = settings.screenPrivacyEnabled
+            screenPrivacyEnabled = settings.screenPrivacyEnabled,
+            shareMessageTemplate = draftShareTemplate
         ).resolveBaseUrl(eclipseConfig.remoteDefaultWebReaderUrl())
 
     override fun equals(other: Any?): Boolean {
@@ -146,6 +165,8 @@ data class SecretNoteUiState(
             messageInput == other.messageInput &&
             passwordInput == other.passwordInput &&
             attachedDrafts == other.attachedDrafts &&
+            draftMetas == other.draftMetas &&
+            isEstimatingSizes == other.isEstimatingSizes &&
             isProcessingPhotos == other.isProcessingPhotos &&
             photoAttachError == other.photoAttachError &&
             imageQualityPreset == other.imageQualityPreset &&
@@ -159,6 +180,8 @@ data class SecretNoteUiState(
             generatedHasPassword == other.generatedHasPassword &&
             generatedMediaCount == other.generatedMediaCount &&
             (generatedGdropBytes contentEquals other.generatedGdropBytes) &&
+            perDropShareMessage == other.perDropShareMessage &&
+            perDropSavedAsDefault == other.perDropSavedAsDefault &&
             linkInput == other.linkInput &&
             openState == other.openState &&
             settings == other.settings &&
@@ -168,6 +191,8 @@ data class SecretNoteUiState(
             draftGithubRepo == other.draftGithubRepo &&
             draftCustomUrl == other.draftCustomUrl &&
             settingsSavedBanner == other.settingsSavedBanner &&
+            draftShareTemplate == other.draftShareTemplate &&
+            shareTemplateSavedBanner == other.shareTemplateSavedBanner &&
             eclipseConfig == other.eclipseConfig &&
             isRefreshingRemote == other.isRefreshingRemote &&
             remoteBannerDismissed == other.remoteBannerDismissed &&
@@ -181,6 +206,8 @@ data class SecretNoteUiState(
         result = 31 * result + messageInput.hashCode()
         result = 31 * result + passwordInput.hashCode()
         result = 31 * result + attachedDrafts.hashCode()
+        result = 31 * result + draftMetas.hashCode()
+        result = 31 * result + isEstimatingSizes.hashCode()
         result = 31 * result + isProcessingPhotos.hashCode()
         result = 31 * result + (photoAttachError?.hashCode() ?: 0)
         result = 31 * result + imageQualityPreset.hashCode()
@@ -194,6 +221,8 @@ data class SecretNoteUiState(
         result = 31 * result + generatedHasPassword.hashCode()
         result = 31 * result + generatedMediaCount
         result = 31 * result + (generatedGdropBytes?.contentHashCode() ?: 0)
+        result = 31 * result + perDropShareMessage.hashCode()
+        result = 31 * result + perDropSavedAsDefault.hashCode()
         result = 31 * result + linkInput.hashCode()
         result = 31 * result + openState.hashCode()
         result = 31 * result + settings.hashCode()
@@ -203,6 +232,8 @@ data class SecretNoteUiState(
         result = 31 * result + draftGithubRepo.hashCode()
         result = 31 * result + draftCustomUrl.hashCode()
         result = 31 * result + settingsSavedBanner.hashCode()
+        result = 31 * result + draftShareTemplate.hashCode()
+        result = 31 * result + shareTemplateSavedBanner.hashCode()
         result = 31 * result + eclipseConfig.hashCode()
         result = 31 * result + isRefreshingRemote.hashCode()
         result = 31 * result + remoteBannerDismissed.hashCode()
@@ -223,6 +254,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
     val uiState: StateFlow<SecretNoteUiState> = _uiState.asStateFlow()
 
     private var hasInitializedDrafts = false
+    private var metaCalculationJob: Job? = null
 
     @Volatile
     private var lastAutoUpdateCheckMs: Long = 0L
@@ -244,6 +276,7 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                             draftGithubUser = savedSettings.githubUsername,
                             draftGithubRepo = savedSettings.githubRepo,
                             draftCustomUrl = LinkSettings.DEFAULT_WEB_BASE_URL,
+                            draftShareTemplate = savedSettings.shareMessageTemplate,
                             generatedLink = updatedLink
                         )
                     } else {
@@ -422,7 +455,8 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 activeTab = tab,
                 showLabsScreen = false,
-                settingsSavedBanner = false
+                settingsSavedBanner = false,
+                shareTemplateSavedBanner = false
             )
         }
     }
@@ -483,9 +517,12 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 MediaAttachmentHelper.processPickedImage(appCtx, uri)
             }
             val failedCount = toLoad.size - processed.size
+            val updatedDrafts = (_uiState.value.attachedDrafts + processed)
+                .take(MediaAttachmentHelper.MAX_ATTACHMENTS)
+            val activePreset = _uiState.value.imageQualityPreset
             _uiState.update { current ->
                 current.copy(
-                    attachedDrafts = (current.attachedDrafts + processed).take(MediaAttachmentHelper.MAX_ATTACHMENTS),
+                    attachedDrafts = updatedDrafts,
                     isProcessingPhotos = false,
                     photoAttachError = if (failedCount > 0) {
                         "Could not read $failedCount photo${if (failedCount > 1) "s" else ""}. Try another image."
@@ -494,21 +531,57 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 )
             }
+            refreshDraftMetas(updatedDrafts, activePreset)
         }
     }
 
     fun removeAttachedImage(draftId: String) {
+        val updatedDrafts = _uiState.value.attachedDrafts.filterNot { it.id == draftId }
+        val activePreset = _uiState.value.imageQualityPreset
         _uiState.update { current ->
             current.copy(
-                attachedDrafts = current.attachedDrafts.filterNot { it.id == draftId },
+                attachedDrafts = updatedDrafts,
+                draftMetas = current.draftMetas - draftId,
                 photoAttachError = null,
                 relayUploadError = null
             )
         }
+        if (updatedDrafts.isEmpty()) {
+            metaCalculationJob?.cancel()
+            _uiState.update { it.copy(isEstimatingSizes = false, draftMetas = emptyMap()) }
+        } else {
+            refreshDraftMetas(updatedDrafts, activePreset)
+        }
     }
 
     fun setQualityPreset(preset: ImageQualityPreset) {
+        val drafts = _uiState.value.attachedDrafts
         _uiState.update { it.copy(imageQualityPreset = preset) }
+        if (drafts.isNotEmpty()) {
+            refreshDraftMetas(drafts, preset)
+        }
+    }
+
+    private fun refreshDraftMetas(
+        drafts: List<AttachedMediaDraft>,
+        preset: ImageQualityPreset
+    ) {
+        metaCalculationJob?.cancel()
+        if (drafts.isEmpty()) {
+            _uiState.update { it.copy(draftMetas = emptyMap(), isEstimatingSizes = false) }
+            return
+        }
+        metaCalculationJob = viewModelScope.launch {
+            _uiState.update { it.copy(isEstimatingSizes = true) }
+            val metas = MediaAttachmentHelper.computeDraftMetas(drafts, preset)
+            _uiState.update { current ->
+                if (current.imageQualityPreset == preset && current.attachedDrafts.map { it.id } == drafts.map { it.id }) {
+                    current.copy(draftMetas = metas, isEstimatingSizes = false)
+                } else {
+                    current.copy(isEstimatingSizes = false)
+                }
+            }
+        }
     }
 
     fun setBlurDefault(enabled: Boolean) {
@@ -520,11 +593,14 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearCreateForm() {
+        metaCalculationJob?.cancel()
         _uiState.update {
             it.copy(
                 messageInput = "",
                 passwordInput = "",
                 attachedDrafts = emptyList(),
+                draftMetas = emptyMap(),
+                isEstimatingSizes = false,
                 isProcessingPhotos = false,
                 photoAttachError = null,
                 showCreateEmptyError = false,
@@ -534,7 +610,9 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 generatedLink = null,
                 generatedHasPassword = false,
                 generatedMediaCount = 0,
-                generatedGdropBytes = null
+                generatedGdropBytes = null,
+                perDropShareMessage = "",
+                perDropSavedAsDefault = false
             )
         }
     }
@@ -586,6 +664,10 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                     // Text-only v2 inline URL fragment (#v2=...)
                     val fragBody = "v2=${SecretNoteCodec.base64UrlEncode(gdropBytes)}"
                     val link = SecretNoteCodec.buildV2ShareLink(current.activeBaseUrl, fragBody)
+                    val prefilledCaption = LinkSettings.formatShareMessage(
+                        template = current.settings.shareMessageTemplate,
+                        link = link
+                    )
                     _uiState.update {
                         it.copy(
                             isGeneratingDrop = false,
@@ -593,7 +675,9 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                             generatedLink = link,
                             generatedHasPassword = current.passwordInput.isNotEmpty(),
                             generatedMediaCount = 0,
-                            generatedGdropBytes = gdropBytes
+                            generatedGdropBytes = gdropBytes,
+                            perDropShareMessage = prefilledCaption,
+                            perDropSavedAsDefault = false
                         )
                     }
                 } else {
@@ -616,6 +700,10 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                         onSuccess = { uploaded ->
                             val fragBody = EncryptedRelayClient.buildRelayFragment(uploaded, fragmentKey)
                             val link = SecretNoteCodec.buildV2ShareLink(current.activeBaseUrl, fragBody)
+                            val prefilledCaption = LinkSettings.formatShareMessage(
+                                template = current.settings.shareMessageTemplate,
+                                link = link
+                            )
                             _uiState.update {
                                 it.copy(
                                     isGeneratingDrop = false,
@@ -624,7 +712,9 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                                     generatedLink = link,
                                     generatedHasPassword = current.passwordInput.isNotEmpty(),
                                     generatedMediaCount = mediaItems.size,
-                                    generatedGdropBytes = gdropBytes
+                                    generatedGdropBytes = gdropBytes,
+                                    perDropShareMessage = prefilledCaption,
+                                    perDropSavedAsDefault = false
                                 )
                             }
                         },
@@ -654,10 +744,14 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun exportAndShareGdropFile(onIntentReady: (Intent) -> Unit, onError: (String) -> Unit) {
+    fun exportAndShareGdropFile(
+        useOriginalUncompressed: Boolean = false,
+        onIntentReady: (Intent) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val current = _uiState.value
         val existingBytes = current.generatedGdropBytes
-        if (existingBytes != null) {
+        if (!useOriginalUncompressed && existingBytes != null) {
             viewModelScope.launch {
                 MediaAttachmentHelper.createGdropShareIntent(getApplication(), existingBytes).fold(
                     onSuccess = onIntentReady,
@@ -676,13 +770,16 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingDrop = true, showCreateEmptyError = false) }
             try {
-                val mediaItems = if (current.attachedDrafts.isNotEmpty()) {
-                    MediaAttachmentHelper.encodeDraftsToMediaItems(
+                val mediaItems = when {
+                    current.attachedDrafts.isEmpty() -> emptyList()
+                    useOriginalUncompressed -> MediaAttachmentHelper.encodeDraftsOriginalToMediaItems(
+                        context = getApplication(),
+                        drafts = current.attachedDrafts
+                    )
+                    else -> MediaAttachmentHelper.encodeDraftsToMediaItems(
                         drafts = current.attachedDrafts,
                         preset = current.imageQualityPreset
                     )
-                } else {
-                    emptyList()
                 }
                 val bundle = VaultNoteBundle(
                     version = 2,
@@ -1015,12 +1112,15 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun writeNewMessageFromReader() {
+        metaCalculationJob?.cancel()
         _uiState.update {
             it.copy(
                 activeTab = SecretNoteTab.CREATE,
                 messageInput = "",
                 passwordInput = "",
                 attachedDrafts = emptyList(),
+                draftMetas = emptyMap(),
+                isEstimatingSizes = false,
                 isProcessingPhotos = false,
                 photoAttachError = null,
                 showCreateEmptyError = false,
@@ -1031,9 +1131,82 @@ class SecretNoteViewModel(application: Application) : AndroidViewModel(applicati
                 generatedHasPassword = false,
                 generatedMediaCount = 0,
                 generatedGdropBytes = null,
+                perDropShareMessage = "",
+                perDropSavedAsDefault = false,
                 linkInput = "",
                 openState = OpenMessageState.Idle
             )
+        }
+    }
+
+    // --- Customizable Share Message Template Actions ---
+
+    fun updateDraftShareTemplate(value: String) {
+        _uiState.update {
+            it.copy(
+                draftShareTemplate = value,
+                shareTemplateSavedBanner = false
+            )
+        }
+    }
+
+    fun selectShareTemplatePreset(template: String) {
+        _uiState.update {
+            it.copy(
+                draftShareTemplate = template,
+                shareTemplateSavedBanner = false
+            )
+        }
+    }
+
+    fun resetDraftShareTemplate() {
+        _uiState.update {
+            it.copy(
+                draftShareTemplate = LinkSettings.DEFAULT_SHARE_MESSAGE_TEMPLATE,
+                shareTemplateSavedBanner = false
+            )
+        }
+    }
+
+    fun saveShareMessageTemplate() {
+        val template = _uiState.value.draftShareTemplate
+            .trim()
+            .ifEmpty { LinkSettings.DEFAULT_SHARE_MESSAGE_TEMPLATE }
+        viewModelScope.launch {
+            repository.setShareMessageTemplate(template)
+            _uiState.update {
+                it.copy(
+                    draftShareTemplate = template,
+                    shareTemplateSavedBanner = true
+                )
+            }
+        }
+    }
+
+    fun updatePerDropShareMessage(value: String) {
+        _uiState.update {
+            it.copy(
+                perDropShareMessage = value,
+                perDropSavedAsDefault = false
+            )
+        }
+    }
+
+    fun savePerDropCaptionAsDefault() {
+        val current = _uiState.value
+        val link = current.generatedLink.orEmpty()
+        val extracted = LinkSettings.extractTemplateFromMessage(
+            editedMessage = current.perDropShareMessage,
+            link = link
+        )
+        viewModelScope.launch {
+            repository.setShareMessageTemplate(extracted)
+            _uiState.update {
+                it.copy(
+                    draftShareTemplate = extracted,
+                    perDropSavedAsDefault = true
+                )
+            }
         }
     }
 

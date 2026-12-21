@@ -22,7 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
@@ -96,6 +99,10 @@ fun LinkHubScreen(
     onGithubRepoChange: (String) -> Unit,
     onCustomUrlChange: (String) -> Unit,
     onSaveSettings: () -> Unit,
+    onDraftShareTemplateChange: (String) -> Unit,
+    onSelectShareTemplatePreset: (String) -> Unit,
+    onResetShareTemplate: () -> Unit,
+    onSaveShareTemplate: () -> Unit,
     onOpenLabs: () -> Unit,
     onCheckForUpdate: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
@@ -229,6 +236,194 @@ fun LinkHubScreen(
                     ),
                     modifier = Modifier.testTag("screen_privacy_switch")
                 )
+            }
+        }
+
+        // 1c. Customizable Share Message Template Card
+        GlassCard(borderColor = extended.glassBorderStrong) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = extended.accentCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_share_message_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_share_message_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Quick 1-Tap Preset Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LinkSettings.SHARE_MESSAGE_PRESETS.forEach { (presetLabel, presetTemplate) ->
+                    val selected = uiState.draftShareTemplate.trim() == presetTemplate.trim()
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) colorScheme.primaryContainer else extended.inputSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) extended.primaryBright else extended.glassBorder
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable { onSelectShareTemplatePreset(presetTemplate) }
+                            .testTag("share_template_preset_${presetLabel.lowercase().replace(" ", "_")}")
+                    ) {
+                        Text(
+                            text = presetLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) extended.primaryBright else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = uiState.draftShareTemplate,
+                onValueChange = onDraftShareTemplateChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_share_template_input"),
+                minLines = 3,
+                maxLines = 5,
+                supportingText = {
+                    Text(
+                        text = stringResource(R.string.settings_share_message_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = fieldColors
+            )
+
+            // Live Preview Box
+            val sampleLink = "${uiState.previewDraftBaseUrl.ifBlank { LinkSettings.DEFAULT_WEB_BASE_URL }}#v2=GD2..."
+            val renderedPreview = LinkSettings.formatShareMessage(uiState.draftShareTemplate, sampleLink)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(extended.inputSurface)
+                    .border(1.dp, extended.glassBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "WHATSAPP LIVE PREVIEW",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extended.emerald
+                )
+                Text(
+                    text = renderedPreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.testTag("share_template_live_preview")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onResetShareTemplate,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("reset_share_template_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, extended.glassBorder)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.btn_reset_default),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+
+                Button(
+                    onClick = onSaveShareTemplate,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("save_share_template_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.btn_save_template),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = uiState.shareTemplateSavedBanner) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(extended.emeraldContainer)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("share_template_saved_banner")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = extended.emerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_share_message_saved),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extended.emerald
+                    )
+                }
             }
         }
 

@@ -31,7 +31,7 @@ object EncryptedRelayClient {
     private const val TMPFILES_DL_PREFIX = "https://tmpfiles.org/dl/"
     private const val PASTERS_URL = "https://paste.rs/" // legacy download compat only
 
-    private const val USER_AGENT = "GhostDrop/2.1 (Android)"
+    private const val USER_AGENT = "GhostDrop/2.2 (Android)"
     private const val TIMEOUT_MS = 25_000
     private const val MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 

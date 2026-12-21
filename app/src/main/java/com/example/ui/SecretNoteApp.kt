@@ -364,7 +364,15 @@ private fun SecretNoteMainContent(
                     onExpireHoursChange = viewModel::setExpireHours,
                     onClearForm = viewModel::clearCreateForm,
                     onGenerateLink = viewModel::generateShareLink,
-                    onShareGdropFile = viewModel::exportAndShareGdropFile,
+                    onShareGdropFile = { useOriginal, onIntentReady, onError ->
+                        viewModel.exportAndShareGdropFile(
+                            useOriginalUncompressed = useOriginal,
+                            onIntentReady = onIntentReady,
+                            onError = onError
+                        )
+                    },
+                    onPerDropShareMessageChange = viewModel::updatePerDropShareMessage,
+                    onSaveCaptionAsDefault = viewModel::savePerDropCaptionAsDefault,
                     onPreviewLink = viewModel::previewGeneratedLink,
                     onOpenLinkHub = { viewModel.selectTab(SecretNoteTab.LINK_HUB) },
                     onDismissRemoteBanner = viewModel::dismissRemoteBanner
@@ -397,6 +405,10 @@ private fun SecretNoteMainContent(
                     onGithubRepoChange = viewModel::updateDraftGithubRepo,
                     onCustomUrlChange = viewModel::updateDraftCustomUrl,
                     onSaveSettings = viewModel::saveLinkSettings,
+                    onDraftShareTemplateChange = viewModel::updateDraftShareTemplate,
+                    onSelectShareTemplatePreset = viewModel::selectShareTemplatePreset,
+                    onResetShareTemplate = viewModel::resetDraftShareTemplate,
+                    onSaveShareTemplate = viewModel::saveShareMessageTemplate,
                     onOpenLabs = viewModel::openLabs,
                     onCheckForUpdate = { viewModel.checkForAppUpdate(silent = false) },
                     onOpenUpdateDialog = viewModel::openUpdateDialog,

@@ -35,8 +35,10 @@
     <!-- Media Attachments & Privacy Options -->
     <string name="attach_photos_title">Attach Photos (EXIF Stripped)</string>
     <string name="btn_attach_photos">Attach Photos</string>
-    <string name="quality_compact">Compact 1080px JPEG</string>
-    <string name="quality_high">High 1440px JPEG</string>
+    <string name="quality_compact">Compact 1080px</string>
+    <string name="quality_high">High 1440px</string>
+    <string name="quality_hd">HD / 4K 2560px</string>
+    <string name="btn_share_original_gdrop">Share Original .gdrop (No Compression)</string>
     <string name="toggle_blur_reveal">Blur-to-Reveal (Privacy Shield)</string>
     <string name="toggle_blur_reveal_sub">Photos stay blurred until tapped/held</string>
     <string name="label_auto_expire">Auto-Expire</string>
@@ -44,12 +46,16 @@
     <!-- Generated Link Card -->
     <string name="status_link_ready_banglish">Encrypted Drop Ready! Friend-ke pathao:</string>
     <string name="status_link_ready_english">Encrypted Drop Ready! Share with your friend:</string>
-    <string name="btn_copy">Copy</string>
+    <string name="btn_copy">Copy Link</string>
+    <string name="btn_copy_full_message">Copy Message</string>
     <string name="btn_copied">Copied!</string>
     <string name="btn_share_whatsapp">Share on WhatsApp</string>
-    <string name="btn_share_more">Share Anywhere</string>
+    <string name="btn_share_more">System Share</string>
     <string name="btn_preview_link">Test Open</string>
     <string name="whatsapp_share_prefix">Tomar jonno ekta GhostDrop pathiyechi 👇\n</string>
+    <string name="label_share_caption">Share Message</string>
+    <string name="btn_save_as_default">Save as default</string>
+    <string name="saved_as_default_done">Saved default</string>
 
     <!-- Open / Decode View -->
     <string name="open_title">Open GhostDrop</string>
@@ -88,6 +94,12 @@
     <!-- Share Settings & Screen Privacy -->
     <string name="settings_privacy_title">Screen Privacy (FLAG_SECURE)</string>
     <string name="settings_privacy_subtitle">Blocks screenshots, screen recording &amp; Recents previews</string>
+    <string name="settings_share_message_title">Share Message</string>
+    <string name="settings_share_message_subtitle">Customize your WhatsApp &amp; share caption using {link}</string>
+    <string name="settings_share_message_hint">Use {link} where the encrypted URL should appear</string>
+    <string name="settings_share_message_saved">Share message template saved!</string>
+    <string name="btn_reset_default">Reset Default</string>
+    <string name="btn_save_template">Save Template</string>
     <string name="sync_title">Share Mode (Ready to Use)</string>
     <string name="sync_subtitle">No account needed — zero-knowledge AES-256-GCM</string>
     <string name="mode_app_link">App Link</string>

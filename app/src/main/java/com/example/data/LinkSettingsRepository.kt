@@ -34,7 +34,8 @@ data class LinkSettings(
     val customBaseUrl: String = DEFAULT_WEB_BASE_URL,
     val useBanglish: Boolean = true,
     val themeId: AppThemeId = AppThemeId.OBSIDIAN_BLUE,
-    val screenPrivacyEnabled: Boolean = true
+    val screenPrivacyEnabled: Boolean = true,
+    val shareMessageTemplate: String = DEFAULT_SHARE_MESSAGE_TEMPLATE
 ) {
     /**
      * Resolves the active prefix used when generating shareable links or secret codes.
@@ -72,6 +73,48 @@ data class LinkSettings(
         private const val LEGACY_NETLIFY_HOST_SUFFIX = "netlify.app"
         const val DEFAULT_WEB_BASE_URL = "https://eclipse-lab-dev.github.io/Secret-Note/"
 
+        const val LINK_PLACEHOLDER = "{link}"
+        const val DEFAULT_SHARE_MESSAGE_TEMPLATE = "Tomar jonno ekta GhostDrop pathiyechi \uD83D\uDC47\n{link}"
+
+        val SHARE_MESSAGE_PRESETS: List<Pair<String, String>> = listOf(
+            "Default" to DEFAULT_SHARE_MESSAGE_TEMPLATE,
+            "Redeem" to "Here's your Redeem Code \uD83D\uDC47\n{link}",
+            "Private" to "Locked drop — password chara khulbe na \uD83D\uDD12\n{link}",
+            "Link Only" to "{link}"
+        )
+
+        /**
+         * Formats a share message template with [link]. If the user omitted `{link}`, appends
+         * `\n<link>` automatically so the encrypted URL is never accidentally dropped.
+         */
+        fun formatShareMessage(template: String, link: String): String {
+            val safeLink = link.trim()
+            if (safeLink.isEmpty()) return template
+            if (template.isBlank()) return safeLink
+            return if (template.contains(LINK_PLACEHOLDER)) {
+                template.replace(LINK_PLACEHOLDER, safeLink)
+            } else {
+                "${template.trimEnd()}\n$safeLink"
+            }
+        }
+
+        /**
+         * Converts a concrete edited share message back into a reusable template by replacing
+         * [link] with `{link}` (or appending `\n{link}` if omitted).
+         */
+        fun extractTemplateFromMessage(editedMessage: String, link: String): String {
+            val trimmed = editedMessage.trim()
+            if (trimmed.isEmpty()) return DEFAULT_SHARE_MESSAGE_TEMPLATE
+            val safeLink = link.trim()
+            return when {
+                safeLink.isNotEmpty() && trimmed.contains(safeLink) -> {
+                    trimmed.replace(safeLink, LINK_PLACEHOLDER)
+                }
+                trimmed.contains(LINK_PLACEHOLDER) -> trimmed
+                else -> "$trimmed\n$LINK_PLACEHOLDER"
+            }
+        }
+
         fun migrateLegacyUrl(raw: String?, fallback: String = DEFAULT_WEB_BASE_URL): String {
             val cleaned = raw?.trim()?.substringBefore('#').orEmpty()
             if (cleaned.isEmpty()) return fallback
@@ -106,6 +149,7 @@ class LinkSettingsRepository(private val context: Context) {
         val USE_BANGLISH = booleanPreferencesKey("use_banglish")
         val THEME_ID = stringPreferencesKey("theme_id")
         val SCREEN_PRIVACY_ENABLED = booleanPreferencesKey("screen_privacy_enabled")
+        val SHARE_MESSAGE_TEMPLATE = stringPreferencesKey("share_message_template")
     }
 
     val settingsFlow: Flow<LinkSettings> = context.secretNoteDataStore.data.map { prefs ->
@@ -126,7 +170,9 @@ class LinkSettingsRepository(private val context: Context) {
             customBaseUrl = migratedCustomUrl,
             useBanglish = prefs[Keys.USE_BANGLISH] ?: true,
             themeId = AppThemeId.fromId(prefs[Keys.THEME_ID]),
-            screenPrivacyEnabled = prefs[Keys.SCREEN_PRIVACY_ENABLED] ?: true
+            screenPrivacyEnabled = prefs[Keys.SCREEN_PRIVACY_ENABLED] ?: true,
+            shareMessageTemplate = prefs[Keys.SHARE_MESSAGE_TEMPLATE]
+                ?: LinkSettings.DEFAULT_SHARE_MESSAGE_TEMPLATE
         )
     }
 
@@ -145,6 +191,13 @@ class LinkSettingsRepository(private val context: Context) {
             prefs[Keys.GITHUB_USERNAME] = LinkSettings.migrateGithubUsername(githubUsername)
             prefs[Keys.GITHUB_REPO] = githubRepo.trim().ifBlank { "Secret-Note" }
             prefs[Keys.CUSTOM_BASE_URL] = LinkSettings.DEFAULT_WEB_BASE_URL
+        }
+    }
+
+    suspend fun setShareMessageTemplate(template: String) {
+        val normalized = template.trim().ifEmpty { LinkSettings.DEFAULT_SHARE_MESSAGE_TEMPLATE }
+        context.secretNoteDataStore.edit { prefs ->
+            prefs[Keys.SHARE_MESSAGE_TEMPLATE] = normalized
         }
     }
 

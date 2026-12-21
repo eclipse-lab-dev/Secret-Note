@@ -178,4 +178,60 @@ class SecretNoteCodecTest {
         val traversal = SecretNoteCodec.inspectInput("https://eclipse-lab-dev.github.io/Secret-Note/#b=../etc/passwd&r=tf")
         assertTrue(traversal is ParsedVaultInput.Invalid)
     }
+
+    @Test
+    fun imageDownscalingNeverOvershootsBelowTargetOrUpscales() {
+        // 8K (8192x8192) -> exact target dimensions
+        assertEquals(
+            1440 to 1440,
+            com.example.data.MediaAttachmentHelper.computeTargetSize(8192, 8192, 1440)
+        )
+        assertEquals(
+            2560 to 2560,
+            com.example.data.MediaAttachmentHelper.computeTargetSize(8192, 8192, 2560)
+        )
+        assertEquals(
+            1080 to 1080,
+            com.example.data.MediaAttachmentHelper.computeTargetSize(8192, 8192, 1080)
+        )
+        // Rectangular aspect ratio preserved
+        assertEquals(
+            1440 to 1080,
+            com.example.data.MediaAttachmentHelper.computeTargetSize(4000, 3000, 1440)
+        )
+        // Smaller images never upscaled
+        assertEquals(
+            800 to 600,
+            com.example.data.MediaAttachmentHelper.computeTargetSize(800, 600, 1440)
+        )
+        // API 24-27 inSampleSize stays >= target before smooth createScaledBitmap pass
+        val sampleFor1440 = com.example.data.MediaAttachmentHelper.computeInSampleSize(8192, 8192, 1440)
+        assertEquals(4, sampleFor1440)
+        assertTrue((8192 / sampleFor1440) >= 1440)
+
+        val sampleFor2560 = com.example.data.MediaAttachmentHelper.computeInSampleSize(8192, 8192, 2560)
+        assertEquals(2, sampleFor2560)
+        assertTrue((8192 / sampleFor2560) >= 2560)
+    }
+
+    @Test
+    fun shareMessageTemplateFormattingAndExtraction() {
+        val url = "https://eclipse-lab-dev.github.io/Secret-Note/#v2=ABC"
+        assertEquals(
+            "Here's your Redeem Code \uD83D\uDC47\n$url",
+            com.example.data.LinkSettings.formatShareMessage("Here's your Redeem Code \uD83D\uDC47\n{link}", url)
+        )
+        // Missing {link} auto-appends link safely
+        assertEquals(
+            "Secret code inside\n$url",
+            com.example.data.LinkSettings.formatShareMessage("Secret code inside", url)
+        )
+        // Blank template falls back to link only
+        assertEquals(url, com.example.data.LinkSettings.formatShareMessage("   ", url))
+        // Extracting reusable template from per-drop edited text
+        assertEquals(
+            "Custom note:\n{link}",
+            com.example.data.LinkSettings.extractTemplateFromMessage("Custom note:\n$url", url)
+        )
+    }
 }

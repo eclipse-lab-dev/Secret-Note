@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#09090B" />
-  <title>GhostDrop v2.1 — Zero-Knowledge Encrypted Drops</title>
+  <title>GhostDrop v2.2 — Zero-Knowledge Encrypted Drops</title>
   <style>
     :root {
       --bg: #09090B;
@@ -486,7 +486,7 @@
           </svg>
         </div>
         <div>
-          <h1>GhostDrop <span class="ver-badge">v2.1</span></h1>
+          <h1>GhostDrop <span class="ver-badge">v2.2</span></h1>
           <p class="tagline">Zero-Knowledge AES-256-GCM Drops</p>
         </div>
       </div>
@@ -516,12 +516,14 @@
         </button>
 
         <div id="quality-row" class="option-row hidden">
-          <span style="color:var(--muted);">Compression</span>
+          <span style="color:var(--muted);">Quality</span>
           <div class="chip-group">
-            <button type="button" class="chip active" data-quality="1080" onclick="setQuality(1080, this)">Compact 1080px JPEG</button>
-            <button type="button" class="chip" data-quality="1440" onclick="setQuality(1440, this)">High 1440px JPEG</button>
+            <button type="button" class="chip active" data-quality="1080" onclick="setQuality(1080, this)">Compact 1080px</button>
+            <button type="button" class="chip" data-quality="1440" onclick="setQuality(1440, this)">High 1440px</button>
+            <button type="button" class="chip" data-quality="2560" onclick="setQuality(2560, this)">HD / 4K 2560px</button>
           </div>
         </div>
+        <p id="web-size-warning" class="status-err hidden" style="color:var(--amber-light);"></p>
 
         <div class="option-row">
           <label for="blur-default-toggle" style="margin:0;font-weight:500;">Blur-to-Reveal Privacy Shield</label>
@@ -674,7 +676,7 @@
 
       <footer class="footer">
         <span>Built by <strong>Rahul Debnath</strong> • @eclipse-lab-dev</span>
-        <span class="mono">Version 2.1</span>
+        <span class="mono">Version 2.2</span>
       </footer>
     </div>
   </main>
@@ -935,6 +937,19 @@
       });
     }
 
+    function updateWebSizeWarning() {
+      const warnEl = document.getElementById('web-size-warning');
+      if (!warnEl) return;
+      const totalRaw = draftMedia.reduce((sum, m) => sum + (m.rawBytesLen || 0), 0);
+      const estEnc = Math.round(totalRaw * 4 / 3);
+      if (draftMedia.length > 0 && estEnc >= 4500000) {
+        warnEl.textContent = 'Estimated encrypted bundle (~' + (estEnc / (1024 * 1024)).toFixed(1) + ' MB) may exceed relay limits. Use Download .gdrop File for unlimited size.';
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.classList.add('hidden');
+      }
+    }
+
     async function processSelectedPhoto(file) {
       return new Promise((resolve) => {
         const reader = new FileReader();
@@ -942,17 +957,33 @@
           const img = new Image();
           img.onload = () => {
             const canvas = document.createElement('canvas');
-            const scale = Math.min(1, selectedQualityPx / Math.max(img.width, img.height));
+            const maxEdge = Math.max(img.width, img.height);
+            const scale = maxEdge <= selectedQualityPx ? 1 : (selectedQualityPx / maxEdge);
             canvas.width = Math.max(1, Math.round(img.width * scale));
             canvas.height = Math.max(1, Math.round(img.height * scale));
             const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const q = selectedQualityPx <= 1080 ? 0.78 : 0.86;
-            const dataUrl = canvas.toDataURL('image/jpeg', q);
-            const mime = 'image/jpeg';
-            const ext = 'jpg';
+            const isPngOrWebp = file.type === 'image/png' || file.type === 'image/webp';
+            const useLossless = selectedQualityPx >= 2560 && isPngOrWebp;
+            let mime = 'image/jpeg';
+            let ext = 'jpg';
+            let dataUrl;
+            if (useLossless) {
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              mime = file.type === 'image/webp' ? 'image/webp' : 'image/png';
+              ext = file.type === 'image/webp' ? 'webp' : 'png';
+              dataUrl = canvas.toDataURL(mime);
+            } else {
+              if (isPngOrWebp) {
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+              }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const q = selectedQualityPx <= 1080 ? 0.82 : (selectedQualityPx <= 1440 ? 0.92 : 0.95);
+              dataUrl = canvas.toDataURL('image/jpeg', q);
+            }
             const b64 = dataUrl.split(',')[1];
-            resolve({ mime, ext, dataUrl, data: b64, previewUrl: dataUrl, name: 'img.' + ext });
+            const rawBytesLen = Math.floor(b64.length * 3 / 4);
+            resolve({ mime, ext, dataUrl, data: b64, rawBytesLen, width: canvas.width, height: canvas.height, previewUrl: dataUrl, name: 'img.' + ext });
           };
           img.onerror = () => resolve(null);
           img.src = reader.result;
@@ -971,6 +1002,7 @@
       }
       e.target.value = '';
       renderCreateThumbs();
+      updateWebSizeWarning();
     });
 
     // --- 3-Tier CORS Relay Upload / Fetch (bb -> pd -> tf) ---

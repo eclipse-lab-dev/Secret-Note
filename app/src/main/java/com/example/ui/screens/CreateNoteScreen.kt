@@ -41,6 +41,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ImageQualityPreset
+import com.example.data.LinkSettings
 import com.example.data.MediaAttachmentHelper
 import com.example.eclipse.RemoteBannerCard
 import com.example.ui.SecretNoteUiState
@@ -116,7 +120,9 @@ fun CreateNoteScreen(
     onExpireHoursChange: (Int) -> Unit,
     onClearForm: () -> Unit,
     onGenerateLink: () -> Unit,
-    onShareGdropFile: ((Intent) -> Unit, (String) -> Unit) -> Unit,
+    onShareGdropFile: (Boolean, (Intent) -> Unit, (String) -> Unit) -> Unit,
+    onPerDropShareMessageChange: (String) -> Unit,
+    onSaveCaptionAsDefault: () -> Unit,
     onPreviewLink: () -> Unit,
     onOpenLinkHub: () -> Unit,
     onDismissRemoteBanner: () -> Unit,
@@ -128,6 +134,7 @@ fun CreateNoteScreen(
     val extended = LocalSecretNoteColors.current
     var passwordVisible by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var copiedFullMsgFeedback by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MediaAttachmentHelper.MAX_ATTACHMENTS)
@@ -141,6 +148,13 @@ fun CreateNoteScreen(
         if (copiedFeedback) {
             delay(2000)
             copiedFeedback = false
+        }
+    }
+
+    LaunchedEffect(copiedFullMsgFeedback) {
+        if (copiedFullMsgFeedback) {
+            delay(2000)
+            copiedFullMsgFeedback = false
         }
     }
 
@@ -309,35 +323,67 @@ fun CreateNoteScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         uiState.attachedDrafts.forEach { draft ->
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(1.dp, extended.glassBorderStrong, RoundedCornerShape(14.dp))
+                            val meta = uiState.draftMetas[draft.id]
+                            val fallbackDims = MediaAttachmentHelper.computeTargetSize(
+                                srcW = draft.sourceWidth,
+                                srcH = draft.sourceHeight,
+                                maxDim = uiState.imageQualityPreset.maxDimension
+                            )
+                            val badgeLabel = meta?.summaryLabel
+                                ?: if (fallbackDims.first > 0) "${fallbackDims.first}×${fallbackDims.second} • …" else "Calculating…"
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.width(116.dp)
                             ) {
-                                Image(
-                                    bitmap = draft.previewBitmap,
-                                    contentDescription = draft.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .minimumInteractiveComponentSize()
-                                        .padding(4.dp)
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.72f))
-                                        .clickable { onRemovePhoto(draft.id) }
-                                        .testTag("remove_photo_${draft.id}"),
-                                    contentAlignment = Alignment.Center
+                                        .size(width = 116.dp, height = 92.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.dp, extended.glassBorderStrong, RoundedCornerShape(14.dp))
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.cd_remove_photo),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                    Image(
+                                        bitmap = draft.previewBitmap,
+                                        contentDescription = draft.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .minimumInteractiveComponentSize()
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .clickable { onRemovePhoto(draft.id) }
+                                            .testTag("remove_photo_${draft.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.cd_remove_photo),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = extended.inputSurface,
+                                    border = BorderStroke(1.dp, extended.glassBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                            .testTag("photo_meta_badge_${draft.id}")
                                     )
                                 }
                             }
@@ -401,37 +447,152 @@ fun CreateNoteScreen(
                     )
                 }
 
-                // Image Quality Preset Selector (shown when photos attached)
+                // 3-Way Segmented Image Quality Selector (shown when photos attached)
                 AnimatedVisibility(visible = uiState.attachedDrafts.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ImageQualityPreset.entries.forEach { preset ->
-                            val selected = uiState.imageQualityPreset == preset
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) colorScheme.primaryContainer else extended.inputSurface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) extended.primaryBright else extended.glassBorder
-                                ),
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = extended.inputSurface,
+                            border = BorderStroke(1.dp, extended.glassBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onQualityPresetChange(preset) }
-                                    .testTag("quality_preset_${preset.id}")
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) extended.primaryBright else colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                                )
+                                ImageQualityPreset.entries.forEach { preset ->
+                                    val selected = uiState.imageQualityPreset == preset
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) colorScheme.primaryContainer else Color.Transparent,
+                                        border = if (selected) {
+                                            BorderStroke(1.dp, extended.primaryBright)
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onQualityPresetChange(preset) }
+                                            .testTag("quality_preset_${preset.id}")
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.shortLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) extended.primaryBright else colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = preset.resolutionBadge,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                color = if (selected) extended.accentCyan else colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val totalEstText = if (uiState.isEstimatingSizes && uiState.draftMetas.isEmpty()) {
+                            "Calculating…"
+                        } else {
+                            "~${MediaAttachmentHelper.formatByteSize(uiState.estimatedEncryptedBundleBytes)}"
+                        }
+                        val presetDetail = when (uiState.imageQualityPreset) {
+                            ImageQualityPreset.COMPACT_1080 -> "JPEG q=82 • Fast tiny links"
+                            ImageQualityPreset.HIGH_1440 -> "JPEG q=92 • Sharp portraits & text"
+                            ImageQualityPreset.HD_2560 -> "JPEG q=95 / lossless WebP for PNG"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = presetDetail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Est. $totalEstText",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (uiState.isPayloadNearRelayLimit) extended.amberLight else extended.emerald
+                            )
+                        }
+
+                        // Large-payload warning (>4.5 MB) with 1-tap Original Offline .gdrop fallback
+                        AnimatedVisibility(visible = uiState.isPayloadNearRelayLimit) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(extended.amberContainer)
+                                    .border(1.dp, extended.amber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = extended.amberLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Encrypted bundle (~${MediaAttachmentHelper.formatByteSize(uiState.estimatedEncryptedBundleBytes)}) may exceed relay limits. Use an offline .gdrop file for unlimited original/8K photos.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extended.amberLight
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onShareGdropFile(
+                                            true,
+                                            { shareIntent -> context.startActivity(shareIntent) },
+                                            { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("large_payload_share_original_gdrop_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, extended.amberLight.copy(alpha = 0.65f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = extended.amberLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.btn_share_original_gdrop),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = extended.amberLight,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -670,6 +831,7 @@ fun CreateNoteScreen(
                     OutlinedButton(
                         onClick = {
                             onShareGdropFile(
+                                false,
                                 { shareIntent -> context.startActivity(shareIntent) },
                                 { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
                             )
@@ -749,7 +911,15 @@ fun CreateNoteScreen(
             exit = fadeOut()
         ) {
             val link = uiState.generatedLink.orEmpty()
-            val whatsAppPrefix = stringResource(R.string.whatsapp_share_prefix)
+            val liveShareMessage = remember(uiState.perDropShareMessage, link) {
+                val raw = uiState.perDropShareMessage
+                when {
+                    raw.isBlank() -> LinkSettings.formatShareMessage(uiState.settings.shareMessageTemplate, link)
+                    raw.contains(link) -> raw
+                    raw.contains(LinkSettings.LINK_PLACEHOLDER) -> LinkSettings.formatShareMessage(raw, link)
+                    else -> "${raw.trimEnd()}\n$link"
+                }
+            }
 
             GlassCard(
                 borderColor = extended.emerald.copy(alpha = 0.45f)
@@ -793,7 +963,7 @@ fun CreateNoteScreen(
                     }
                 }
 
-                // Monospace Link Box + Copy Button
+                // Monospace Raw Link Box + Copy Link Only Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -823,7 +993,7 @@ fun CreateNoteScreen(
                             .height(48.dp)
                             .testTag("copy_link_button"),
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (copiedFeedback) extended.emeraldDark else colorScheme.surfaceVariant,
                             contentColor = Color.White
@@ -838,15 +1008,101 @@ fun CreateNoteScreen(
                         Text(
                             text = stringResource(if (copiedFeedback) R.string.btn_copied else R.string.btn_copy),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                 }
 
-                // Direct WhatsApp Share CTA
+                // Per-Drop Editable Share Message Field + Save as Default chip
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_share_caption),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (uiState.perDropSavedAsDefault) {
+                                extended.emeraldContainer
+                            } else {
+                                extended.inputSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.perDropSavedAsDefault) {
+                                    extended.emerald.copy(alpha = 0.55f)
+                                } else {
+                                    extended.glassBorder
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable { onSaveCaptionAsDefault() }
+                                .testTag("save_caption_default_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.perDropSavedAsDefault) {
+                                        Icons.Rounded.BookmarkAdded
+                                    } else {
+                                        Icons.Rounded.BookmarkAdd
+                                    },
+                                    contentDescription = stringResource(R.string.btn_save_as_default),
+                                    tint = if (uiState.perDropSavedAsDefault) {
+                                        extended.emerald
+                                    } else {
+                                        extended.primaryBright
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (uiState.perDropSavedAsDefault) {
+                                            R.string.saved_as_default_done
+                                        } else {
+                                            R.string.btn_save_as_default
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.perDropSavedAsDefault) {
+                                        extended.emerald
+                                    } else {
+                                        extended.primaryBright
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = uiState.perDropShareMessage,
+                        onValueChange = onPerDropShareMessageChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("per_drop_share_message_field"),
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                // Direct WhatsApp Share CTA (uses live edited message)
                 Button(
                     onClick = {
-                        shareOnWhatsApp(context, "$whatsAppPrefix$link")
+                        shareOnWhatsApp(context, liveShareMessage)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -870,10 +1126,75 @@ fun CreateNoteScreen(
                     )
                 }
 
+                // Copy Full Message & System Share row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "GhostDrop Message", liveShareMessage)
+                            copiedFullMsgFeedback = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("copy_full_message_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (copiedFullMsgFeedback) extended.emerald.copy(alpha = 0.6f) else extended.glassBorderStrong
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (copiedFullMsgFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = if (copiedFullMsgFeedback) extended.emerald else extended.primaryBright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (copiedFullMsgFeedback) R.string.btn_copied else R.string.btn_copy_full_message
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (copiedFullMsgFeedback) extended.emerald else extended.primaryBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            sharePlainText(context, liveShareMessage, "Share GhostDrop")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_anywhere_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, extended.glassBorder)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.btn_share_more),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 // Offline .gdrop File Share CTA
                 OutlinedButton(
                     onClick = {
                         onShareGdropFile(
+                            false,
                             { shareIntent -> context.startActivity(shareIntent) },
                             { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
                         )
@@ -901,60 +1222,29 @@ fun CreateNoteScreen(
 
                 HorizontalDivider(color = extended.glassBorder)
 
-                // Secondary Actions: Share Anywhere & Test Open inside App
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = onPreviewLink,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("preview_generated_link_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, extended.glassBorderStrong)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            sharePlainText(context, "$whatsAppPrefix$link", "Share GhostDrop Link")
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("share_anywhere_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, extended.glassBorder)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_share_more),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onPreviewLink,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("preview_generated_link_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, extended.glassBorderStrong)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LockOpen,
-                            contentDescription = null,
-                            tint = extended.primaryBright,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_preview_link),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extended.primaryBright,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = null,
+                        tint = extended.primaryBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.btn_preview_link),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = extended.primaryBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
